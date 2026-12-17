@@ -30,3 +30,17 @@ jobs:
         env:
           APP_URL: ${{ secrets.VERCEL_APP_URL }}
         run: node script/check-feeds.mjs
+
+  # GitHub disables scheduled workflows after 60 days without a commit, which
+  # is what silently stopped horoscope generation in December 2026. Re-enabling
+  # a workflow through the API resets that clock, so every run renews itself.
+  keepalive:
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Reset the inactivity clock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/check-feeds.yml/enable"

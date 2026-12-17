@@ -6,6 +6,10 @@
     {
       "path": "/api/cron/video-cleanup",
       "schedule": "0 8 * * *"
+    },
+    {
+      "path": "/api/cron/feed-check",
+      "schedule": "7 13 * * *"
     }
   ],
   "functions": {
@@ -17,11 +21,15 @@
     },
     "api/cron/video-cleanup.js": {
       "maxDuration": 300
+    },
+    "api/cron/feed-check.js": {
+      "maxDuration": 300
     }
   },
   "rewrites": [
     { "source": "/api/cron/horoscopes", "destination": "/api/cron/horoscopes.js" },
     { "source": "/api/cron/video-cleanup", "destination": "/api/cron/video-cleanup.js" },
+    { "source": "/api/cron/feed-check", "destination": "/api/cron/feed-check.js" },
     { "source": "/api/(.*)", "destination": "/api/index.js" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]

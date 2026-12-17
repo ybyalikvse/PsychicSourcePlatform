@@ -288,3 +288,17 @@ jobs:
           else
             echo "  ✗ Failed (HTTP $HTTP_CODE): $(cat /tmp/response.json | head -c 200)"
           fi
+
+  # GitHub disables scheduled workflows after 60 days without a commit, which
+  # is what silently stopped horoscope generation in December 2026. Re-enabling
+  # a workflow through the API resets that clock, so every run renews itself.
+  keepalive:
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Reset the inactivity clock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/cron-content-intelligence.yml/enable"

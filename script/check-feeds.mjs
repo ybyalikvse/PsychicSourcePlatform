@@ -10,8 +10,10 @@
  * The check that catches both is asserting the feed's own pubDate equals the
  * date we asked for.
  *
- * Deliberately dependency-free (node's global fetch) so CI needs no install,
- * and deliberately does NOT cache-bust: we want to see exactly what a consumer
+ * The assertions themselves live in feed-check-lib.mjs, which the Vercel
+ * cron (server/api-entries/cron-feed-check.ts) also runs. Deliberately
+ * dependency-free (node's global fetch) so CI needs no install, and
+ * deliberately does NOT cache-bust: we want to see exactly what a consumer
  * sees, stale edge copies included.
  *
  * Covers daily (five offsets), weekly, monthly and yearly for every
@@ -21,134 +23,35 @@
  * Env:    APP_URL (default: production), REQUEST_TIMEOUT_MS, SLOW_WARN_MS
  */
 
-const APP_URL = (process.env.APP_URL || "https://psychic-source-platform.vercel.app").replace(/\/$/, "");
+import { DEFAULT_APP_URL, evaluate, runFeedChecks } from "./feed-check-lib.mjs";
+
+const APP_URL = (process.env.APP_URL || DEFAULT_APP_URL).replace(/\/$/, "");
 const REQUEST_TIMEOUT_MS = Number(process.env.REQUEST_TIMEOUT_MS || 20000);
 const SLOW_WARN_MS = Number(process.env.SLOW_WARN_MS || 3000);
-const SIGNS_PER_FEED = 12;
-
-// Site/language pairs that have an active prompt. Spanish was retired in
-// October 2026, so every pair is English.
-const COMBOS = [
-  { site: "psychicsource", language: "en" },
-  { site: "pathforward", language: "en" },
-];
-
-// The consumer requests today+3; -1..3 covers everything it asks for.
-const DAILY_OFFSETS = [-1, 0, 1, 2, 3];
-
-const ymd = (d) => d.toISOString().slice(0, 10);
-
-/** Period start the server should resolve to, computed in UTC to match it. */
-function expectedPeriodStart(type, now, offsetDays = 0) {
-  const d = new Date(now);
-  if (type === "daily") {
-    d.setUTCDate(d.getUTCDate() + offsetDays);
-    return ymd(d);
-  }
-  if (type === "weekly") {
-    const dow = d.getUTCDay();
-    d.setUTCDate(d.getUTCDate() - (dow === 0 ? 6 : dow - 1));
-    return ymd(d);
-  }
-  if (type === "yearly") return ymd(new Date(Date.UTC(d.getUTCFullYear(), 0, 1)));
-  return ymd(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)));
-}
-
-/** Pull the channel-level pubDate and item count out of a feed body. */
-export function parseFeed(xml) {
-  const pub = xml.match(/<pubDate>([^<]+)<\/pubDate>/);
-  const parsed = pub ? new Date(pub[1]) : null;
-  return {
-    periodStart: parsed && !Number.isNaN(parsed.getTime()) ? ymd(parsed) : null,
-    items: (xml.match(/<item>/g) || []).length,
-    label: (xml.match(/<description>Horoscopes for ([^<]*)<\/description>/) || [])[1] || null,
-  };
-}
-
-/** Compare a fetched feed against what it should have been. Pure, so testable. */
-export function evaluate({ status, body, expectedStart, ms }) {
-  const problems = [];
-  if (status !== 200) {
-    problems.push(`HTTP ${status}` + (status === 404 ? " — not generated yet" : ""));
-    return { ok: false, problems, parsed: null };
-  }
-  const parsed = parseFeed(body);
-  if (parsed.periodStart !== expectedStart) {
-    problems.push(`wrong period: asked for ${expectedStart}, got ${parsed.periodStart ?? "unparseable"}` +
-      (parsed.periodStart && parsed.periodStart < expectedStart ? " (stale cache?)" : ""));
-  }
-  if (parsed.items !== SIGNS_PER_FEED) {
-    problems.push(`${parsed.items}/${SIGNS_PER_FEED} signs`);
-  }
-  if (ms != null && ms > REQUEST_TIMEOUT_MS) problems.push(`timed out after ${ms}ms`);
-  return { ok: problems.length === 0, problems, parsed };
-}
-
-async function fetchFeed(url) {
-  const started = Date.now();
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
-  try {
-    const res = await fetch(url, { signal: ctrl.signal, headers: { accept: "application/xml" } });
-    const body = await res.text();
-    return { status: res.status, body, ms: Date.now() - started };
-  } catch (err) {
-    return { status: 0, body: "", ms: Date.now() - started, error: err.name === "AbortError"
-      ? `no response within ${REQUEST_TIMEOUT_MS}ms` : String(err.message || err) };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function buildChecks(now) {
-  const checks = [];
-  for (const { site, language } of COMBOS) {
-    for (const off of DAILY_OFFSETS) {
-      checks.push({
-        name: `daily ${language}/${site} PCF=${off}`,
-        url: `${APP_URL}/api/horoscopes/feed/daily/${language}/${site}?PCF=${off}`,
-        expectedStart: expectedPeriodStart("daily", now, off),
-      });
-    }
-    for (const type of ["weekly", "monthly", "yearly"]) {
-      checks.push({
-        name: `${type} ${language}/${site}`,
-        url: `${APP_URL}/api/horoscopes/feed/${type}/${language}/${site}`,
-        expectedStart: expectedPeriodStart(type, now),
-      });
-    }
-  }
-  return checks;
-}
 
 async function main() {
-  // One timestamp for the whole run, so every expectation is internally
-  // consistent. A run straddling UTC midnight could still disagree with the
-  // server by a day; it reruns on the next schedule.
   const now = new Date();
-  const checks = buildChecks(now);
-  console.log(`Checking ${checks.length} feeds against ${APP_URL}`);
+  console.log(`Checking feeds against ${APP_URL}`);
   console.log(`Run time: ${now.toISOString()} (all periods in UTC)\n`);
 
-  const failures = [];
   let slow = 0;
+  const { results, failures } = await runFeedChecks({
+    appUrl: APP_URL,
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    now,
+    onResult: (r) => {
+      const isSlow = r.ok && r.ms > SLOW_WARN_MS;
+      if (isSlow) slow++;
+      console.log(
+        `${r.ok ? "ok  " : "FAIL"}  ${r.name.padEnd(34)} ` +
+        `${String(r.ms).padStart(5)}ms  expected ${r.expectedStart}` +
+        (r.ok ? `  ${r.items} signs${isSlow ? "  (slow)" : ""}`
+              : `  <-- ${r.problems.join("; ")}`)
+      );
+    },
+  });
 
-  for (const check of checks) {
-    const res = await fetchFeed(check.url);
-    const verdict = evaluate({ ...res, expectedStart: check.expectedStart });
-    if (res.error) verdict.problems.unshift(res.error);
-    const bad = !verdict.ok || !!res.error;
-    if (bad) failures.push({ ...check, ...verdict, ms: res.ms });
-    if (!bad && res.ms > SLOW_WARN_MS) slow++;
-    console.log(
-      `${bad ? "FAIL" : "ok  "}  ${check.name.padEnd(34)} ` +
-      `${String(res.ms).padStart(5)}ms  expected ${check.expectedStart}` +
-      (bad ? `  <-- ${verdict.problems.join("; ")}`
-           : `  ${verdict.parsed.items} signs${res.ms > SLOW_WARN_MS ? "  (slow)" : ""}`)
-    );
-  }
-
-  console.log(`\n${checks.length - failures.length}/${checks.length} passed` +
+  console.log(`\n${results.length - failures.length}/${results.length} passed` +
     (slow ? `, ${slow} slower than ${SLOW_WARN_MS}ms` : ""));
 
   if (failures.length) {

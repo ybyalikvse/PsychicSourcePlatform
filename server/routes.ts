@@ -4560,7 +4560,12 @@ OUTPUT FORMAT: Clean HTML only. Use <h2> tags for section headings (NOT markdown
         new Date(nowMs).getUTCMonth(),
         new Date(nowMs).getUTCDate() + 1
       );
-      const sMaxAge = Math.max(1, Math.floor((nextUtcMidnight - nowMs) / 1000));
+      // A feed with fewer than 12 signs is a generation run caught mid-flight.
+      // Caching that until midnight pins a partial feed at the edge for hours
+      // after the data is complete (seen during the December 2026 backfill),
+      // so a partial set is cached for a minute at most.
+      const isPartial = sortedEntries.length < ZODIAC_SIGNS.length;
+      const sMaxAge = isPartial ? 60 : Math.max(1, Math.floor((nextUtcMidnight - nowMs) / 1000));
       res.setHeader("Cache-Control", `public, max-age=0, s-maxage=${sMaxAge}`);
       res.type("application/xml").send(xml);
     } catch (error) {

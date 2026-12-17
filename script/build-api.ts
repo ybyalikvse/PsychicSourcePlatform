@@ -8,6 +8,7 @@ async function buildApi() {
     { entry: "server/api-entries/index.ts", out: "api/index.js" },
     { entry: "server/api-entries/cron-horoscopes.ts", out: "api/cron/horoscopes.js" },
     { entry: "server/api-entries/cron-video-cleanup.ts", out: "api/cron/video-cleanup.js" },
+    { entry: "server/api-entries/cron-feed-check.ts", out: "api/cron/feed-check.js" },
   ];
 
   for (const { entry, out } of builds) {

@@ -325167,7 +325167,8 @@ OUTPUT FORMAT: Clean HTML only. Use <h2> tags for section headings (NOT markdown
         new Date(nowMs).getUTCMonth(),
         new Date(nowMs).getUTCDate() + 1
       );
-      const sMaxAge = Math.max(1, Math.floor((nextUtcMidnight - nowMs) / 1e3));
+      const isPartial = sortedEntries.length < ZODIAC_SIGNS.length;
+      const sMaxAge = isPartial ? 60 : Math.max(1, Math.floor((nextUtcMidnight - nowMs) / 1e3));
       res.setHeader("Cache-Control", `public, max-age=0, s-maxage=${sMaxAge}`);
       res.type("application/xml").send(xml);
     } catch (error2) {
